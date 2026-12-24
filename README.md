@@ -8,9 +8,12 @@ This repository reproduces the **ProAWM row of the main table** from the offline
 ## Quick start
 
 Tested on Linux with Python 3.10, PyTorch 2.6.0 (CUDA 12.4) and an NVIDIA RTX 3090.
-From the repository root, run
+The repository includes the processed inputs for all three reference sets. No raw dataset downloads are needed for the main experiment.
+Run the following commands in Bash. If you already have a clone, start in its root directory and skip the first two commands.
 
 ```bash
+git clone https://github.com/Tairan-Terrian/ProAWM.git
+cd ProAWM
 python3.10 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
@@ -28,13 +31,13 @@ to preserve the reference solver and summation order.
 ## Data sources
 
 The benchmark pairs **one shared trajectory bank** with three separately calibrated reference partitions.
-The reference sets define what counts as a new cell. Each row below links to the input matrix used to build that partition.
+Each row links to the bundled feature matrix. For original dataset links, see [download the original references](#download-the-original-references-optional).
 
 | Reference features | Source | Retained PDB IDs | 64-point windows |
 | --- | --- | ---: | ---: |
-| [CATH 4.2](data/references/CATH.npy) | Ingraham et al. [test split](https://people.csail.mit.edu/ingraham/graph-protein-design/data/cath/chain_set_splits.json) and [chain records](https://people.csail.mit.edu/ingraham/graph-protein-design/data/cath/chain_set.jsonl) | 990 | 2,037 |
+| [CATH 4.2](data/references/CATH.npy) | Ingraham et al. CATH test split | 990 | 2,037 |
 | [TS500](data/references/TS500.npy) | [ProteinInvBench release](https://github.com/A4Bio/ProteinInvBench/releases/tag/dataset_release), `TSDataset/ts500.json` | 480 | 1,652 |
-| [CAMEO 2022](data/references/CAMEO.npy) | [EigenFold evaluation split](https://github.com/bjing2016/EigenFold/blob/master/splits/cameo2022.csv) and [RCSB PDB](https://www.rcsb.org/docs/programmatic-access/file-download-services) | 154 | 526 |
+| [CAMEO 2022](data/references/CAMEO.npy) | [EigenFold evaluation split](https://github.com/bjing2016/EigenFold/blob/master/splits/cameo2022.csv) and RCSB PDB | 154 | 526 |
 
 [`data/trajectories.npz`](data/trajectories.npz) contains numerical summaries from a frozen
 [Genie](https://proceedings.mlr.press/v202/lin23a.html) SCOPe-128 sampler. Roots 0–95 are used for training and
@@ -59,18 +62,44 @@ and seed 1237. The assignment radius is the 97.5th percentile of distances to th
 The replay file contains eight shared arrays and five arrays per reference set
 (`mean`, `scale`, `center`, `count`, `radius`). Running `python preprocess.py` without flags replaces the bundled file.
 
-<details>
-<summary>Optional recovery of reference features from original files</summary>
+### Download the original references (optional)
 
-Place the linked CATH files, [TSDataset.zip](https://github.com/A4Bio/ProteinInvBench/releases/download/dataset_release/TSDataset.zip),
-`cameo2022.csv` and the corresponding lowercase `<id>.pdb.gz` files in one directory.
-[`inputs.sha256`](data/references/inputs.sha256) lists the exact filenames and hashes of the original snapshot.
+Only this step needs the upstream files. Run the commands from the **repository root**
+(the directory containing `run.py`) with the quick-start environment active.
+The example keeps all downloads and rebuilt features **outside the repository**.
 
 ```bash
-raw=/path/to/source-files
-(cd "$raw" && sha256sum -c -) < data/references/inputs.sha256
-python prepare_references.py "$raw" --output-dir /tmp/proawm-refs
-python preprocess.py --references /tmp/proawm-refs --check
+raw="$HOME/datasets/proawm/raw"
+refs="$HOME/datasets/proawm/references"
+mkdir -p "$raw"
+```
+
+Save the two CATH files, the TS500 ZIP and the CAMEO CSV directly in `$raw` with the names shown. Keep the ZIP and PDB files compressed.
+
+| Reference | Downloads |
+| --- | --- |
+| CATH 4.2 | [chain_set_splits.json](https://people.csail.mit.edu/ingraham/graph-protein-design/data/cath/chain_set_splits.json) and [chain_set.jsonl](https://people.csail.mit.edu/ingraham/graph-protein-design/data/cath/chain_set.jsonl) |
+| TS500 | [TSDataset.zip](https://github.com/A4Bio/ProteinInvBench/releases/download/dataset_release/TSDataset.zip) |
+| CAMEO 2022 | [cameo2022.csv](https://raw.githubusercontent.com/bjing2016/EigenFold/master/splits/cameo2022.csv) and 182 [RCSB PDB files](https://www.rcsb.org/docs/programmatic-access/file-download-services) |
+
+For CAMEO, use the [snapshot manifest](data/references/inputs.sha256) to download the 182 coordinate files
+into the same directory. The filenames must be lowercase, for example [7dz2.pdb.gz](https://files.rcsb.org/download/7dz2.pdb.gz).
+
+```bash
+while read -r digest file; do
+    if [[ "$file" == *.pdb.gz ]]; then
+        curl -fLsS --retry 3 "https://files.rcsb.org/download/$file" -o "$raw/$file" || break
+    fi
+done < data/references/inputs.sha256
+```
+
+Check the original snapshot, extract the three feature matrices into `$refs`, then compare the rebuilt
+replay inputs with `data/replay.npz`. Run all three commands from the repository root. A checksum mismatch means the local files differ from the original snapshot.
+
+```bash
+(cd "$raw" && sha256sum -c -) < data/references/inputs.sha256 &&
+    python prepare_references.py "$raw" --output-dir "$refs" &&
+    python preprocess.py --references "$refs" --check
 ```
 
 [`prepare_references.py`](prepare_references.py) visits CAMEO, TS500 and CATH in that order, retaining the first
@@ -79,8 +108,6 @@ then centers non-overlapping windows of 64 points within each continuous segment
 Each row contains 25 distance statistics, three principal spreads and five contact fractions.
 The script checks membership and row order against [`members.csv`](data/references/members.csv)
 and compares the extracted matrices with the bundled features.
-
-</details>
 
 ## Benchmark
 
